@@ -8,6 +8,7 @@
 #include <exevents.h>
 #include <extension.h>
 #include <inputstr.h>
+#include <scrnintstr.h>
 #include <stdlib.h>
 #include <string.h>
 #include <xf86Module.h>
@@ -40,6 +41,28 @@ enum
 
 extern void __real_InitExtensions (int argc, char **argv);
 extern void __wrap_InitExtensions (int argc, char **argv);
+
+#define TEST_PRESENT_STALL_ENV "MEATBALL_TEST_PRESENT_STALL"
+#define TEST_PRESENT_STALL_REFRESHES 5
+
+extern int __real_present_fake_queue_vblank (ScreenPtr screen, uint64_t event,
+                                             uint64_t msc);
+extern int __wrap_present_fake_queue_vblank (ScreenPtr screen, uint64_t event,
+                                             uint64_t msc);
+
+int
+__wrap_present_fake_queue_vblank (ScreenPtr screen, uint64_t event,
+                                  uint64_t msc)
+{
+    static Bool delayed;
+
+    if (!delayed && getenv (TEST_PRESENT_STALL_ENV))
+    {
+        delayed = TRUE;
+        msc += TEST_PRESENT_STALL_REFRESHES;
+    }
+    return __real_present_fake_queue_vblank (screen, event, msc);
+}
 
 static int
 test_touchpad_control (DeviceIntPtr device, int what)
