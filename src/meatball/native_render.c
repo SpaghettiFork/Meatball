@@ -182,7 +182,7 @@ Bool
 mb_surface_redraw (MbSurface *surface, WindowPtr window, CARD32 serial,
                    Bool *submitted)
 {
-    PicturePtr destination = NULL, canvas;
+    PicturePtr destination = NULL, canvas = NULL;
     PictFormatPtr format;
     int error;
 
@@ -207,16 +207,17 @@ mb_surface_redraw (MbSurface *surface, WindowPtr window, CARD32 serial,
                                     NULL, NULL, 0, 0,
 #endif
                                     options, 0, 0, 0, NULL, 0);
-            FreePicture (canvas, None);
             if (error == Success)
             {
+                FreePicture (canvas, None);
                 *submitted = TRUE;
                 return TRUE;
             }
         }
     }
 
-    canvas = mb_scene_picture (surface);
+    if (!canvas)
+        canvas = mb_scene_picture (surface);
     if (!canvas)
         return FALSE;
     if (format)
