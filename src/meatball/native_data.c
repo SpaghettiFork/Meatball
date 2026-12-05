@@ -530,9 +530,12 @@ offer_accept (struct wl_client *client, struct wl_resource *resource,
     if (!offer->active || !drag || serial != drag->enter_serial)
         return;
     offer->accepted = mime ? find_mime (offer->source, mime) : NULL;
-    drag->winner = offer;
-    if (drag->source)
-        source_notify (drag->source, MB_SOURCE_TARGET, offer->accepted, 0);
+    if (offer->accepted || !drag->winner || !drag->winner->accepted)
+    {
+        drag->winner = offer;
+        if (drag->source)
+            source_notify (drag->source, MB_SOURCE_TARGET, offer->accepted, 0);
+    }
     update_action (offer);
 }
 
@@ -610,7 +613,8 @@ offer_actions (struct wl_client *client, struct wl_resource *resource,
         return;
     offer->actions = actions;
     offer->preferred = preferred;
-    drag->winner = offer;
+    if (offer->accepted || !drag->winner || !drag->winner->accepted)
+        drag->winner = offer;
     update_action (offer);
 }
 

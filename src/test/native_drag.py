@@ -341,26 +341,36 @@ def check_roles(path, display):
 
 
 def check_bindings(path, display):
-    with peers(path, display) as (sender, receiver, actor):
-        duplicate = receiver.allocate_id()
-        receiver.send(receiver.manager, MANAGER_DEVICE, struct.pack("=II", duplicate, receiver.seat))
-        receiver.sync()
-        source = start(sender, actor)
-        serial, offer = enter(receiver, actor)
-        payload, _ = receiver.until(duplicate, ENTER)
-        extra_serial, _, _, _, extra_offer = struct.unpack("=IIiiI", payload)
-        assert extra_serial == serial and extra_offer != offer
-        accept(receiver, offer, serial)
-        accept(receiver, extra_offer, serial, MOVE)
-        actor.fake(BUTTON_RELEASE, LEFT_BUTTON)
-        payload, events = receiver.until(duplicate, DROP)
-        assert (receiver.device, LEAVE, b'') in events
-        sender.until(source, SOURCE_DROP)
-        rejected(receiver, offer)
-        transfer(sender, source, receiver, extra_offer)
-        receiver.send(extra_offer, OFFER_FINISH)
-        sender.until(source, SOURCE_FINISHED)
-        receiver.until(duplicate, LEAVE)
+    for accept_duplicate in (False, True):
+        with peers(path, display) as (sender, receiver, actor):
+            duplicate = receiver.allocate_id()
+            receiver.send(receiver.manager, MANAGER_DEVICE, struct.pack("=II", duplicate, receiver.seat))
+            receiver.sync()
+            source = start(sender, actor)
+            serial, offer = enter(receiver, actor)
+            payload, _ = receiver.until(duplicate, ENTER)
+            extra_serial, _, _, _, extra_offer = struct.unpack("=IIiiI", payload)
+            assert extra_serial == serial and extra_offer != offer
+            accept(receiver, offer, serial)
+            if accept_duplicate:
+                accept(receiver, extra_offer, serial, MOVE)
+                winning_device, winning_offer = duplicate, extra_offer
+                losing_device, losing_offer = receiver.device, offer
+            else:
+                receiver.send(extra_offer, OFFER_ACTIONS, struct.pack("=II", ACTIONS, MOVE))
+                receiver.sync()
+                winning_device, winning_offer = receiver.device, offer
+                losing_device, losing_offer = duplicate, extra_offer
+            actor.fake(BUTTON_RELEASE, LEFT_BUTTON)
+            _, events = receiver.until(winning_device, DROP)
+            events += receiver.roundtrip_events()
+            assert (losing_device, LEAVE, b'') in events
+            sender.until(source, SOURCE_DROP)
+            rejected(receiver, losing_offer)
+            transfer(sender, source, receiver, winning_offer)
+            receiver.send(winning_offer, OFFER_FINISH)
+            sender.until(source, SOURCE_FINISHED)
+            receiver.until(winning_device, LEAVE)
 
 
 def check_disconnect(path, display):
