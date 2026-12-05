@@ -19,6 +19,7 @@ struct MbAtoms
     Atom net_wm_state;
     Atom net_wm_moveresize;
     Atom net_wm_fullscreen;
+    Atom net_wm_fullscreen_monitors;
     Atom net_wm_maximized_horz;
     Atom net_wm_maximized_vert;
     Atom net_wm_focused;

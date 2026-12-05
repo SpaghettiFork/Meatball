@@ -230,6 +230,15 @@ send_state (struct OutputResource *binding, const struct OutputState *previous)
         wl_output_send_done (resource);
 }
 
+XID
+mb_output_id (struct wl_resource *resource, ScreenPtr screen)
+{
+    struct OutputResource *binding = wl_resource_get_user_data (resource);
+    struct Output *output = binding->output;
+
+    return !output->removed && output->screen == screen ? output->id : None;
+}
+
 static void
 bind_output (struct wl_client *client, void *data, uint32_t version,
              uint32_t id)

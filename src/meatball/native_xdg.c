@@ -305,7 +305,7 @@ struct MbXdgSurface
     Bool geometry_set, frame_extents_set, anchor_set;
     int32_t anchor_x, anchor_y;
     int32_t geometry_x, geometry_y, geometry_width, geometry_height;
-    XID parent;
+    XID parent, fullscreen_output;
     XID window_id;
     uint64_t owner;
     CARD32 frame_extents[4];
@@ -544,7 +544,7 @@ reset_mapping (struct MbXdgSurface *xdg)
     reparent_children (xdg);
     xdg->initialized = xdg->configured = xdg->map_requested = FALSE;
     xdg->geometry_set = xdg->frame_extents_set = xdg->anchor_set = FALSE;
-    xdg->parent = None;
+    xdg->parent = xdg->fullscreen_output = None;
     xdg->pending = (MbXdgCommitState){ 0 };
     xdg->last_serial = xdg->acked_serial = xdg->committed_serial = 0;
     memset (xdg->frame_extents, 0, sizeof (xdg->frame_extents));
@@ -950,18 +950,42 @@ unset_maximized (struct wl_client *client, struct wl_resource *resource)
 }
 
 static void
+send_fullscreen_output (struct MbXdgSurface *xdg)
+{
+#ifdef HAVE_RR_XINERAMA_OUTPUT_INDEX
+    int monitor = RRXineramaOutputIndex (xdg->surface->window.screen,
+                                         xdg->fullscreen_output);
+
+    if (monitor >= 0)
+        wm_message (xdg, compositor.atoms.net_wm_fullscreen_monitors, monitor,
+                    monitor, monitor, monitor, WM_SOURCE_APPLICATION, NULL);
+#endif
+}
+
+static void
 set_fullscreen (struct wl_client *client, struct wl_resource *resource,
                 struct wl_resource *output)
 {
-    wm_state (active_toplevel (resource), WM_STATE_ADD,
-              compositor.atoms.net_wm_fullscreen, None);
+    struct MbXdgSurface *xdg = active_toplevel (resource);
+
+    if (!xdg)
+        return;
+    xdg->fullscreen_output =
+        output ? mb_output_id (output, xdg->surface->window.screen) : None;
+    if (xdg->map_requested && xdg->fullscreen_output)
+        send_fullscreen_output (xdg);
+    wm_state (xdg, WM_STATE_ADD, compositor.atoms.net_wm_fullscreen, None);
 }
 
 static void
 unset_fullscreen (struct wl_client *client, struct wl_resource *resource)
 {
-    wm_state (active_toplevel (resource), WM_STATE_REMOVE,
-              compositor.atoms.net_wm_fullscreen, None);
+    struct MbXdgSurface *xdg = active_toplevel (resource);
+
+    if (!xdg)
+        return;
+    xdg->fullscreen_output = None;
+    wm_state (xdg, WM_STATE_REMOVE, compositor.atoms.net_wm_fullscreen, None);
 }
 
 static void
@@ -2119,6 +2143,8 @@ mb_xdg_map (MbSurface *surface)
             MapWindow (window, surface->client->native) != Success)
             return FALSE;
         xdg->map_requested = TRUE;
+        if (xdg->fullscreen_output)
+            send_fullscreen_output (xdg);
     }
     else if (!surface->content && xdg->map_requested)
         reset_mapping (xdg);

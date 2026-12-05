@@ -211,7 +211,10 @@ alive until the surface replaces or drops it.
 
 Xdg-shell is advertised at version 3. Toplevels support configure
 acknowledgements, titles, application IDs, parent windows, size hints, WM state
-requests, close requests, unmapping, and remapping.
+requests, close requests, unmapping, and remapping. On SDKs exporting
+`RRXineramaOutputIndex`, a fullscreen output preference on the window's X
+screen is sent to the WM through `_NET_WM_FULLSCREEN_MONITORS`. The WM
+decides the final placement.
 
 Toplevels use client-side decorations and request an undecorated X11 window
 through `_MOTIF_WM_HINTS`. Window geometry supplies `_GTK_FRAME_EXTENTS` for
