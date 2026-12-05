@@ -321,7 +321,9 @@ def check_failures(path, fd, version):
     for case, expected in (
             ("used", ALREADY_USED), ("index", PLANE_IDX),
             ("duplicate", PLANE_SET), ("missing", INCOMPLETE),
-            ("extent", OUT_OF_BOUNDS), ("dimensions", INVALID_DIMENSIONS),
+            ("plane-gap", INCOMPLETE), ("plane-modifier", INVALID_FORMAT),
+            ("extent", OUT_OF_BOUNDS), ("last-row", OUT_OF_BOUNDS),
+            ("dimensions", INVALID_DIMENSIONS),
             ("modifier", INVALID_FORMAT if version >= FEEDBACK_VERSION
                          else INVALID_WL_BUFFER)):
         client = Wayland(path)
@@ -330,14 +332,25 @@ def check_failures(path, fd, version):
             params = new_params(client, manager)
             if case == "index":
                 add(client, params, fd, index=4)
+            elif case == "last-row":
+                short_fd = os.memfd_create("meatball-short-dmabuf")
+                try:
+                    os.ftruncate(short_fd, SIZE - 1)
+                    add(client, params, short_fd)
+                finally:
+                    os.close(short_fd)
             elif case != "missing":
                 add(client, params, fd, offset=SIZE if case == "extent" else OFFSET,
                     modifier=IMPLICIT if case == "modifier" else LINEAR)
             if case == "duplicate":
                 add(client, params, fd)
+            elif case == "plane-gap":
+                add(client, params, fd, index=2)
+            elif case == "plane-modifier":
+                add(client, params, fd, index=1, modifier=IMPLICIT)
             width = 0 if case == "dimensions" else WIDTH
             format = ARGB if case == "modifier" else RGB
-            if case not in ("index", "duplicate"):
+            if case not in ("index", "duplicate", "plane-modifier"):
                 if case == "used":
                     client.send(params, PARAMS_CREATE,
                                 struct.pack("=iiII", width, HEIGHT, format, 0))
