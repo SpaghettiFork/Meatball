@@ -761,6 +761,7 @@ mb_surface_update (MbSurface *surface)
 
     if (!native)
         return TRUE;
+    mb_outputs_invalidate ();
     while ((node = mb_scene_next (&iterator)))
     {
         x1 = min (x1, iterator.x);

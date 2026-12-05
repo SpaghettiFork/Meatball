@@ -150,6 +150,8 @@ struct MbSeat
     double root_pointer_x, root_pointer_y;
     struct Modifiers modifiers;
     MbSurface *cursor_surface;
+    ScreenPtr cursor_output_screen;
+    double cursor_output_x, cursor_output_y;
     uint64_t cursor_owner;
     XID cursor;
     int64_t hotspot_x, hotspot_y;
@@ -382,6 +384,8 @@ clear_cursor (struct MbSeat *seat)
         FreeResource (seat->cursor, RT_NONE);
     seat->cursor = None;
     seat->cursor_owner = 0;
+    if (seat->cursor_surface)
+        mb_outputs_invalidate ();
     seat->cursor_surface = NULL;
 }
 
@@ -484,6 +488,18 @@ set_cursor (struct wl_client *client, struct wl_resource *resource,
         wl_resource_post_no_memory (resource);
 }
 
+static ScreenPtr
+cursor_screen (struct MbSeat *seat)
+{
+    MbSurface *root;
+
+    if (seat->drag_owner)
+        return seat->drag_screen;
+    root =
+        seat->pointer_focus ? mb_subsurface_root (seat->pointer_focus) : NULL;
+    return root ? root->window.screen : NULL;
+}
+
 Bool
 mb_input_cursor_intersects (MbSurface *cursor, ScreenPtr screen,
                             const pixman_box32_t *node,
@@ -495,24 +511,11 @@ mb_input_cursor_intersects (MbSurface *cursor, ScreenPtr screen,
         return FALSE;
     wl_list_for_each (seat, &compositor.input->seats, link)
     {
-        MbSurface *root;
         double x, y;
 
-        if (seat->removed || seat->cursor_surface != cursor)
+        if (seat->removed || seat->cursor_surface != cursor ||
+            cursor_screen (seat) != screen)
             continue;
-        if (seat->drag_owner)
-        {
-            if (seat->drag_screen != screen)
-                continue;
-        }
-        else
-        {
-            root = seat->pointer_focus
-                       ? mb_subsurface_root (seat->pointer_focus)
-                       : NULL;
-            if (!root || root->window.screen != screen)
-                continue;
-        }
         x = seat->root_pointer_x - seat->hotspot_x + screen->x;
         y = seat->root_pointer_y - seat->hotspot_y + screen->y;
         if (x + node->x1 < output->x2 && x + node->x2 > output->x1 &&
@@ -2852,6 +2855,21 @@ mb_input_dispatch (void)
                 keyboard_focus (seat, NULL, NULL);
         }
         update_constraint (seat);
+        if (seat->cursor_surface)
+        {
+            ScreenPtr screen = cursor_screen (seat);
+            double x = seat->root_pointer_x - seat->hotspot_x;
+            double y = seat->root_pointer_y - seat->hotspot_y;
+
+            if (screen != seat->cursor_output_screen ||
+                x != seat->cursor_output_x || y != seat->cursor_output_y)
+            {
+                seat->cursor_output_screen = screen;
+                seat->cursor_output_x = x;
+                seat->cursor_output_y = y;
+                mb_outputs_invalidate ();
+            }
+        }
     }
     return !wl_list_empty (&input->events);
 }

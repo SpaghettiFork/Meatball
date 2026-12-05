@@ -112,6 +112,7 @@ struct MbSurface
     int32_t offset_x, offset_y;
     int32_t scene_width, scene_height;
     int32_t scene_x, scene_y;
+    pixman_box32_t output_window_bounds;
     int64_t native_dx, native_dy;
     struct wl_event_source *frame_timer;
     XID present_event;

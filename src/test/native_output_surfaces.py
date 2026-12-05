@@ -22,6 +22,9 @@ SURFACE_ATTACH = 1
 SURFACE_COMMIT = 6
 CURSOR_SET = 0
 OUTPUT_RELEASE = 0
+CREATE_WINDOW = 1
+REPARENT_WINDOW = 7
+INPUT_OUTPUT = 1
 MAP_WINDOW = 8
 UNMAP_WINDOW = 10
 CONFIGURE_WINDOW = 12
@@ -84,6 +87,23 @@ def check_surfaces(path, display):
         assert transitions(client.settled(), client.surface) == [(SURFACE_ENTER, second)]
         move(x11, window, SECOND_X)
         assert transitions(client.settled(), client.surface) == [(SURFACE_LEAVE, first)]
+        # Moving the WM frame changes the child's absolute coordinates.
+        frame, = struct.unpack_from("<I", setup, 4)
+        frame += 1
+        x11.sendall(struct.pack("<BBHIIhhHHHHII", CREATE_WINDOW, 0, 8,
+                                frame, root, SECOND_X, SURFACE_Y,
+                                ROOT_SIZE, ROOT_SIZE, 0, INPUT_OUTPUT, 0, 0))
+        x11.sendall(struct.pack("<BBHI", MAP_WINDOW, 0, 2, frame))
+        x11.sendall(struct.pack("<BBHIIhh", REPARENT_WINDOW, 0, 4,
+                                window, frame, 0, 0))
+        move(x11, frame, SECOND_X)
+        assert transitions(client.settled(), client.surface) == []
+        move(x11, frame, 0)
+        assert transitions(client.settled(), client.surface) == [
+            (SURFACE_ENTER, first), (SURFACE_LEAVE, second)]
+        move(x11, frame, SECOND_X)
+        assert transitions(client.settled(), client.surface) == [
+            (SURFACE_ENTER, second), (SURFACE_LEAVE, first)]
         # Binding an output after mapping enters every binding owned by this peer.
         duplicate, events = client.bind_output(second_name)
         events += client.settled()
