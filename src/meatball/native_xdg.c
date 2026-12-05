@@ -998,6 +998,12 @@ get_toplevel (struct wl_client *client, struct wl_resource *resource,
                                 "xdg role already exists");
         return;
     }
+    if (xdg->surface->role == MB_ROLE_XDG_POPUP)
+    {
+        wl_resource_post_error (xdg->base->resource, XDG_WM_BASE_ERROR_ROLE,
+                                "surface already has the xdg_popup role");
+        return;
+    }
     xdg->toplevel =
         wl_resource_create (client, &xdg_toplevel_interface,
                             wl_resource_get_version (resource), id);
@@ -1006,6 +1012,7 @@ get_toplevel (struct wl_client *client, struct wl_resource *resource,
         wl_resource_post_no_memory (resource);
         return;
     }
+    xdg->surface->role = MB_ROLE_XDG_TOPLEVEL;
     xdg->refs++;
     xdg->hints_changed = TRUE;
     wl_resource_set_implementation (xdg->toplevel, &toplevel_implementation,
@@ -1355,6 +1362,12 @@ get_popup (struct wl_client *client, struct wl_resource *resource, uint32_t id,
                                 "xdg role already exists");
         return;
     }
+    if (xdg->surface->role == MB_ROLE_XDG_TOPLEVEL)
+    {
+        wl_resource_post_error (xdg->base->resource, XDG_WM_BASE_ERROR_ROLE,
+                                "surface already has the xdg_toplevel role");
+        return;
+    }
     if (!parent || parent == xdg || !parent->surface ||
         (!parent->toplevel && !parent->popup))
     {
@@ -1385,6 +1398,7 @@ get_popup (struct wl_client *client, struct wl_resource *resource, uint32_t id,
         wl_resource_post_no_memory (resource);
         return;
     }
+    xdg->surface->role = MB_ROLE_XDG_POPUP;
     xdg->positioner = *p;
     xdg->popup_parent = parent;
     parent->refs++;
@@ -1489,7 +1503,9 @@ get_xdg_surface (struct wl_client *client, struct wl_resource *resource,
                         sizeof (int) * CHAR_BIT];
 
     if (surface->xdg || surface->content || surface->pending_buffer ||
-        surface->role == MB_ROLE_SUBSURFACE)
+        (surface->role != MB_ROLE_NONE && surface->role != MB_ROLE_XDG &&
+         surface->role != MB_ROLE_XDG_TOPLEVEL &&
+         surface->role != MB_ROLE_XDG_POPUP))
     {
         wl_resource_post_error (resource,
                                 XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
@@ -1532,7 +1548,8 @@ get_xdg_surface (struct wl_client *client, struct wl_resource *resource,
     xdg->refs = 2;
     wl_list_init (&xdg->configures);
     surface->xdg = xdg;
-    surface->role = MB_ROLE_XDG;
+    if (surface->role == MB_ROLE_NONE)
+        surface->role = MB_ROLE_XDG;
     wl_resource_set_implementation (xdg->resource, &xdg_implementation, xdg,
                                     xdg_destroyed);
 }

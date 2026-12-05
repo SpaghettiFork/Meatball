@@ -18,7 +18,8 @@ from native_subsurfaces import (CONFIGURE_WINDOW, CW_POSITION, GET_GEOMETRY,
 from native_surfaces import create_surface, input_output_windows, query_tree, root_window
 from native_transforms import image
 from native_xdg import (CONFIGURE_EVENT, UNMAPPED, VIEWABLE, XDG_ACK_CONFIGURE,
-                        XDG_GEOMETRY, XDG_GET_SURFACE, XdgClient, map_state)
+                        TOP_DESTROY, XDG_GEOMETRY, XDG_GET_SURFACE,
+                        XDG_GET_TOPLEVEL, XdgClient, map_state)
 from wayland_support import WaylandProtocolError
 
 CREATE_POSITIONER = 1
@@ -378,6 +379,38 @@ def check_grab(path, actor, root):
     actor.sync()
 
 
+def check_role_reassignment(path):
+    for popup_first in (False, True):
+        client = XdgClient(path)
+        try:
+            if popup_first:
+                surface, shell, popup = new_popup(client, client.xdg)
+                client.send(popup, POPUP_DESTROY)
+            else:
+                surface, shell, top = client.add_toplevel()
+                client.send(top, TOP_DESTROY)
+
+            # Recreating xdg_surface must preserve the permanent role.
+            client.send(shell, DESTROY)
+            shell = client.allocate_id()
+            client.send(client.base, XDG_GET_SURFACE, struct.pack("=II", shell, surface))
+            client.sync()
+            if popup_first:
+                client.send(shell, XDG_GET_TOPLEVEL, struct.pack("=I", client.allocate_id()))
+            else:
+                positioner = make_positioner(client, (20, 20), (0, 0, 1, 1), 0)
+                client.send(shell, GET_POPUP, struct.pack("=III", client.allocate_id(),
+                                                         client.xdg, positioner))
+            try:
+                client.sync()
+            except WaylandProtocolError as error:
+                assert (error.object_id, error.code) == (client.base, 0)
+            else:
+                raise AssertionError("Incompatible xdg role was accepted")
+        finally:
+            client.close()
+
+
 def check_popup_errors(path, actor, root):
     for failure in ("parent", "after-map", "stack", "reposition", "version"):
         client = XdgClient(path, shell_version=1 if failure == "version" else 3)
@@ -439,6 +472,7 @@ def main():
                 check_reposition(path, actor, root)
                 check_grab(path, actor, root)
                 check_popup_errors(path, actor, root)
+                check_role_reassignment(path)
                 assert process.poll() is None
             finally:
                 x11.close()
