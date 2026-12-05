@@ -23,6 +23,7 @@
 #define MIME_LENGTH_LIMIT 4096
 #define SAVE_TARGETS_ATOM_NAME "SAVE_TARGETS"
 #define ICON_ALPHA_SHIFT 24
+#define ICON_READBACK_BYTES (64 * 1024)
 /* This error is absent from older Wayland SDK headers. */
 #define DATA_DEVICE_USED_SOURCE 1
 #define DATA_ACTIONS                                                          \
@@ -918,33 +919,39 @@ shape_icon (MbSurface *surface)
     RegionPtr bounds;
     CARD32 *pixels;
     Bool overlap;
-    int row, column;
+    int row, column, rows_per_read;
+    int width = surface->scene_width, height = surface->scene_height;
 
-    if (!window || !surface->content)
+    if (!window || !surface->content || !width || !height)
         return TRUE;
+    rows_per_read = min (height, max (1, ICON_READBACK_BYTES /
+                                             (width * (int)sizeof (*pixels))));
     picture = mb_scene_picture (surface);
     bounds = RegionCreate (NULL, 0);
-    pixels = calloc (surface->scene_width, sizeof (*pixels));
+    pixels = calloc ((size_t)width * rows_per_read, sizeof (*pixels));
     if (!picture || !bounds || !pixels)
         goto fail;
-    for (row = 0; row < surface->scene_height; row++)
+    for (row = 0; row < height; row++)
     {
-        surface->window.screen->GetImage (picture->pDrawable, 0, row,
-                                          surface->scene_width, 1, ZPixmap,
-                                          ~0UL, (char *)pixels);
-        for (column = 0; column < surface->scene_width;)
+        int row_in_block = row % rows_per_read;
+        const CARD32 *scanline = pixels + row_in_block * width;
+
+        if (!row_in_block)
+            surface->window.screen->GetImage (
+                picture->pDrawable, 0, row, width,
+                min (rows_per_read, height - row), ZPixmap, ~0UL,
+                (char *)pixels);
+        for (column = 0; column < width;)
         {
             int first;
             BoxRec box;
             RegionRec run;
             Bool appended;
 
-            while (column < surface->scene_width &&
-                   !(pixels[column] >> ICON_ALPHA_SHIFT))
+            while (column < width && !(scanline[column] >> ICON_ALPHA_SHIFT))
                 column++;
             first = column;
-            while (column < surface->scene_width &&
-                   pixels[column] >> ICON_ALPHA_SHIFT)
+            while (column < width && scanline[column] >> ICON_ALPHA_SHIFT)
                 column++;
             if (first == column)
                 continue;

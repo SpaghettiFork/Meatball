@@ -250,6 +250,14 @@ def check_icon(path, display):
         assert map_state(x11, window) == VIEWABLE
         assert shape_rectangles(x11, window) == []
         assert shape_rectangles(x11, window, SHAPE_BOUNDING) == [(0, 0, 2, 1), (1, 1, 1, 1)]
+        # Include an opaque pixel in the final, partial readback block.
+        width, height = 256, 65
+        empty = (0,) * width
+        rows = ((BLUE,) + empty[1:],) + (empty,) * (height - 2) + (empty[:-1] + (BLUE,),)
+        publish(sender, icon, rows)
+        assert shape_rectangles(x11, window, SHAPE_BOUNDING) == [
+            (0, 0, 1, 1), (width - 1, height - 1, 1, 1)]
+        publish(sender, icon, PIXELS)
         cursor = create_surface(sender, sender.compositor)
         fixes = extension(x11, "XFIXES")
         x11.sendall(struct.pack("<BBHII", fixes, XFIXES_QUERY_VERSION, 3, 5, 0))
