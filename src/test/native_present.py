@@ -9,6 +9,7 @@ from host_support import connect_x11, server
 from native_lifecycle import QUERY_EXTENSION, wait_socket
 from native_selections import XSelections
 from native_shm import COLORS, RGB_MASK, get_image
+from native_subsurfaces import child, publish, solid
 from native_surfaces import query_tree
 from native_xdg import CONFIGURE_EVENT, XDG_ACK_CONFIGURE, XdgClient, make_buffer
 from wayland_support import WaylandProtocolError
@@ -56,9 +57,9 @@ def frame_msc(peer, opcode, event_id, window, time):
     return msc
 
 
-def get_tearing_control(client, manager):
+def get_tearing_control(client, manager, surface):
     control = client.allocate_id()
-    client.send(manager, GET_TEARING_CONTROL, struct.pack("=II", control, client.surface))
+    client.send(manager, GET_TEARING_CONTROL, struct.pack("=II", control, surface))
     return control
 
 
@@ -100,7 +101,20 @@ def check_present(path, display):
         assert samples[0] < samples[1]
 
         manager = client.bind(TEARING_MANAGER, 1)
-        control = get_tearing_control(client, manager)
+        client.subcompositor = client.bind("wl_subcompositor")
+        subsurface, _ = child(client, client.surface)
+        child_control = get_tearing_control(client, manager, subsurface)
+        client.send(child_control, SET_PRESENTATION_HINT, struct.pack("=I", HINT_ASYNC))
+        publish(client, subsurface, solid(COLORS[0], 1, 1))
+        sync_samples = []
+        for _ in range(2):
+            callback = client.frame()
+            client.commit()
+            time, = callback_times(client, (callback,))
+            sync_samples.append(frame_msc(peer, opcode, event_id, window, time))
+        assert sync_samples[0] < sync_samples[1]
+
+        control = get_tearing_control(client, manager, client.surface)
         client.send(manager, DESTROY_TEARING_MANAGER)
         client.send(control, SET_PRESENTATION_HINT, struct.pack("=I", HINT_ASYNC))
         async_samples = []
@@ -132,8 +146,8 @@ def check_duplicate_tearing_control(path):
     client = XdgClient(path)
     try:
         manager = client.bind(TEARING_MANAGER, 1)
-        get_tearing_control(client, manager)
-        get_tearing_control(client, manager)
+        get_tearing_control(client, manager, client.surface)
+        get_tearing_control(client, manager, client.surface)
         try:
             client.sync()
         except WaylandProtocolError as error:
