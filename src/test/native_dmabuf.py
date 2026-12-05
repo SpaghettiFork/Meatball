@@ -159,6 +159,35 @@ def check_feedback(client, manager):
     client.sync()
 
 
+def check_registry_upgrade(path, gate):
+    old = Wayland(path)
+    fresh = Wayland(path)
+    try:
+        name, version = old.globals()[INTERFACE]
+        assert version == FORMAT_MODIFIER_VERSION
+        os.eventfd_write(gate, 1)
+        deadline = time.monotonic() + STARTUP_TIMEOUT
+        while fresh.globals()[INTERFACE][1] != FEEDBACK_VERSION:
+            assert time.monotonic() < deadline, "DMA-BUF feedback version did not settle"
+            time.sleep(POLL_INTERVAL)
+        assert fresh.globals()[INTERFACE][0] != name
+
+        manager = old.allocate_id()
+        encoded = INTERFACE.encode("ascii") + b"\0"
+        old.send(old.registry_id, 0,
+                 struct.pack("=II", name, len(encoded)) + encoded +
+                 bytes(-len(encoded) % 4) + struct.pack("=II", version, manager))
+        events = old.roundtrip_events()
+        advertised = {(fmt, hi << 32 | lo)
+                      for obj, opcode, data in events
+                      if obj == manager and opcode == MODIFIER
+                      for fmt, hi, lo in [struct.unpack("=III", data)]}
+        assert advertised == ADVERTISED_PAIRS
+    finally:
+        fresh.close()
+        old.close()
+
+
 def check_import(path, display, fd, version):
     observer, setup = connect_x11(display, return_setup=True)
     root = root_window(setup)
@@ -378,6 +407,17 @@ def main():
                 assert INTERFACE not in client.globals()
             finally:
                 client.close()
+        gate = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+        try:
+            with server(host, module, {"MEATBALL_TEST_SOCKET": str(path),
+                                       "MEATBALL_TEST_DRI3": "async",
+                                       "MEATBALL_TEST_DRI3_OPEN_GATE_FD": str(gate)},
+                        pass_fds=(gate,)) as (process, _):
+                wait_socket(path, process)
+                check_registry_upgrade(path, gate)
+        finally:
+            os.close(gate)
+
         fd = os.memfd_create("meatball-dmabuf-test", os.MFD_CLOEXEC)
         try:
             os.ftruncate(fd, SIZE)

@@ -16,6 +16,7 @@
 #ifdef DRI3
 #include <dri3.h>
 #include <drm_fourcc.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pixmapstr.h>
 #include <shmint.h>
@@ -83,6 +84,7 @@ test_touchpad_initialize (ClientPtr client, void *data)
 #define TEST_DRI3_DRIVER_VERSION 2
 #define TEST_DRI3_NO_DEVICE "no-device"
 #define TEST_DRI3_ASYNC "async"
+#define TEST_DRI3_OPEN_GATE_ENV "MEATBALL_TEST_DRI3_OPEN_GATE_FD"
 #define TEST_DEVICE "/dev/null"
 #define TEST_DRI3_RELEASE_FD_ENV "MEATBALL_TEST_DRI3_RELEASE_FD"
 
@@ -94,8 +96,20 @@ test_dri3_open_ready (ClientPtr client, void *data)
 {
     if (!client->clientGone)
     {
-        int fd = open (TEST_DEVICE, O_RDWR | O_CLOEXEC);
+        const char *gate = getenv (TEST_DRI3_OPEN_GATE_ENV);
+        int fd;
 
+        if (gate)
+        {
+            uint64_t value;
+            ssize_t count = read (atoi (gate), &value, sizeof (value));
+
+            if (count < 0 && (errno == EAGAIN || errno == EINTR))
+                return FALSE;
+            if (count != sizeof (value))
+                FatalError ("meatball-test: DRI3 open gate failed\n");
+        }
+        fd = open (TEST_DEVICE, O_RDWR | O_CLOEXEC);
         if (fd < 0 || dri3_send_open_reply (client, fd) != Success)
             FatalError ("meatball-test: failed to send DRI3 open reply\n");
         AttendClient (client);
