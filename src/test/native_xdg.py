@@ -237,11 +237,22 @@ def check_mapping(x11, root, path, wm=None):
             configure_window(wm, window, WM_WIDTH, WM_HEIGHT)
             _, dimensions, _ = client.configure()
             assert dimensions == (WM_WIDTH, WM_HEIGHT)
+            # A native state refresh between requests and commit must use
+            # the last committed limits.
+            client.send(client.top, TOP_MIN_SIZE, struct.pack("=ii", 2, 3))
+            client.send(client.top, TOP_MAX_SIZE, struct.pack("=ii", 90, 70))
+            client.sync()
             states = [fullscreen, horizontal, vertical, focused]
             wm.sendall(struct.pack("<BBHIIIB3xI", CHANGE_PROPERTY, 0, 6 + len(states), window,
                                     state_atom, XA_ATOM, 32, len(states)) + struct.pack("<4I", *states))
             _, _, states = client.configure()
             assert set(states) == {TOP_STATE_MAXIMIZED, TOP_STATE_FULLSCREEN, TOP_STATE_ACTIVATED}
+            hints = property32(x11, window, "WM_NORMAL_HINTS", XA_WM_SIZE_HINTS)
+            assert hints[5:9] == (1, 1, 100, 80)
+            client.commit()
+            client.sync()
+            hints = property32(x11, window, "WM_NORMAL_HINTS", XA_WM_SIZE_HINTS)
+            assert hints[5:9] == (2, 3, 90, 70)
             close_request(wm, window, intern_atom(x11, "WM_PROTOCOLS"), intern_atom(x11, "WM_DELETE_WINDOW"))
             while True:
                 object_id, opcode, data = client.receive()

@@ -50,6 +50,7 @@ typedef struct
     Bool geometry_set;
     int32_t x, y, width, height;
     int32_t popup_x, popup_y;
+    int32_t min_width, min_height, max_width, max_height;
     uint32_t serial;
 } MbXdgCommitState;
 

@@ -806,12 +806,8 @@ set_max_size (struct wl_client *client, struct wl_resource *resource,
                                 "negative maximum size");
         return;
     }
-    if (xdg->max_width != width || xdg->max_height != height)
-    {
-        xdg->max_width = width;
-        xdg->max_height = height;
-        xdg->hints_changed = TRUE;
-    }
+    xdg->pending.max_width = width;
+    xdg->pending.max_height = height;
 }
 
 static void
@@ -828,12 +824,8 @@ set_min_size (struct wl_client *client, struct wl_resource *resource,
                                 "negative minimum size");
         return;
     }
-    if (xdg->min_width != width || xdg->min_height != height)
-    {
-        xdg->min_width = width;
-        xdg->min_height = height;
-        xdg->hints_changed = TRUE;
-    }
+    xdg->pending.min_width = width;
+    xdg->pending.min_height = height;
 }
 
 static void
@@ -1728,8 +1720,10 @@ mb_xdg_commit (MbSurface *surface)
             "buffer committed before configure acknowledgement");
         return FALSE;
     }
-    if ((xdg->max_width && xdg->min_width > xdg->max_width) ||
-        (xdg->max_height && xdg->min_height > xdg->max_height))
+    if ((xdg->pending.max_width &&
+         xdg->pending.min_width > xdg->pending.max_width) ||
+        (xdg->pending.max_height &&
+         xdg->pending.min_height > xdg->pending.max_height))
     {
         wl_resource_post_error (xdg->toplevel, XDG_TOPLEVEL_ERROR_INVALID_SIZE,
                                 "minimum exceeds maximum size");
@@ -1797,6 +1791,14 @@ mb_xdg_apply (MbSurfaceCommit *commit)
         xdg->popup_x = commit->xdg.popup_x;
         xdg->popup_y = commit->xdg.popup_y;
     }
+    xdg->hints_changed |= xdg->min_width != commit->xdg.min_width ||
+                          xdg->min_height != commit->xdg.min_height ||
+                          xdg->max_width != commit->xdg.max_width ||
+                          xdg->max_height != commit->xdg.max_height;
+    xdg->min_width = commit->xdg.min_width;
+    xdg->min_height = commit->xdg.min_height;
+    xdg->max_width = commit->xdg.max_width;
+    xdg->max_height = commit->xdg.max_height;
     xdg->geometry_set = commit->xdg.geometry_set;
     xdg->geometry_x = commit->xdg.x;
     xdg->geometry_y = commit->xdg.y;
