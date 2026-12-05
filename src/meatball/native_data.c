@@ -634,7 +634,24 @@ offer_destroyed (struct wl_resource *resource)
             end_drag (drag, wl_resource_get_version (resource) <
                                 WL_DATA_OFFER_FINISH_SINCE_VERSION);
         else if (drag->source)
-            source_notify (drag->source, MB_SOURCE_TARGET, NULL, 0);
+        {
+            struct DragTarget *target;
+
+            wl_list_for_each (target, &drag->targets, link)
+            {
+                struct DataOffer *candidate = target->offer;
+
+                if (!candidate || !candidate->active || !candidate->accepted ||
+                    !candidate->action)
+                    continue;
+                drag->winner = candidate;
+                break;
+            }
+            source_notify (drag->source, MB_SOURCE_TARGET,
+                           drag->winner ? drag->winner->accepted : NULL, 0);
+            if (drag->winner)
+                update_action (drag->winner);
+        }
     }
     wl_list_remove (&offer->link);
     free (offer);

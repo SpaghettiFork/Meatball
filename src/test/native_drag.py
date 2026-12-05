@@ -341,7 +341,7 @@ def check_roles(path, display):
 
 
 def check_bindings(path, display):
-    for accept_duplicate in (False, True):
+    for duplicate_acceptance in ("actions-only", "accept", "destroy"):
         with peers(path, display) as (sender, receiver, actor):
             duplicate = receiver.allocate_id()
             receiver.send(receiver.manager, MANAGER_DEVICE, struct.pack("=II", duplicate, receiver.seat))
@@ -352,13 +352,17 @@ def check_bindings(path, display):
             extra_serial, _, _, _, extra_offer = struct.unpack("=IIiiI", payload)
             assert extra_serial == serial and extra_offer != offer
             accept(receiver, offer, serial)
-            if accept_duplicate:
+            if duplicate_acceptance != "actions-only":
                 accept(receiver, extra_offer, serial, MOVE)
+            else:
+                receiver.send(extra_offer, OFFER_ACTIONS, struct.pack("=II", ACTIONS, MOVE))
+            if duplicate_acceptance == "destroy":
+                receiver.send(extra_offer, OFFER_DESTROY)
+            receiver.sync()
+            if duplicate_acceptance == "accept":
                 winning_device, winning_offer = duplicate, extra_offer
                 losing_device, losing_offer = receiver.device, offer
             else:
-                receiver.send(extra_offer, OFFER_ACTIONS, struct.pack("=II", ACTIONS, MOVE))
-                receiver.sync()
                 winning_device, winning_offer = receiver.device, offer
                 losing_device, losing_offer = duplicate, extra_offer
             actor.fake(BUTTON_RELEASE, LEFT_BUTTON)
@@ -366,7 +370,8 @@ def check_bindings(path, display):
             events += receiver.roundtrip_events()
             assert (losing_device, LEAVE, b'') in events
             sender.until(source, SOURCE_DROP)
-            rejected(receiver, losing_offer)
+            if duplicate_acceptance != "destroy":
+                rejected(receiver, losing_offer)
             transfer(sender, source, receiver, winning_offer)
             receiver.send(winning_offer, OFFER_FINISH)
             sender.until(source, SOURCE_FINISHED)
