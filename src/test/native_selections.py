@@ -20,6 +20,7 @@ from native_surfaces import root_window
 from native_xdg import string_argument
 from native_outputs import string
 
+CONVERT_SELECTION = 24
 SELECTION_CLEAR = 29
 SELECTION_REQUEST = 30
 SELECTION_NOTIFY = 31
@@ -141,10 +142,11 @@ class XSelections:
         assert remaining == 0
         return type, format, extra[:count * (format // 8)]
 
-    def convert(self, target, selection="CLIPBOARD", property=None):
+    def convert(self, target, selection="CLIPBOARD", property=None, clear=True):
         target = self.atom(target) if isinstance(target, str) else target
-        self.delete(self.window, self.property)
-        self.send(24, 0, struct.pack("<IIIII", self.window, self.atom(selection),
+        if clear:
+            self.delete(self.window, self.property)
+        self.send(CONVERT_SELECTION, 0, struct.pack("<IIIII", self.window, self.atom(selection),
                                     target, self.property if property is None else property, 0))
 
     def result(self, selection="CLIPBOARD"):
@@ -248,6 +250,8 @@ def check_clipboard(path, display):
         peer.convert(MIME_BINARY)
         mime, writer = client.send_fd(source)
         assert mime == MIME_BINARY
+        peer.convert("TARGETS", clear=False)
+        assert peer.result() is None
         pid = os.fork()
         if pid == 0:
             try:
@@ -259,6 +263,13 @@ def check_clipboard(path, display):
             except BaseException:
                 os._exit(1)
         os.close(writer)
+        initial = peer.event(SELECTION_NOTIFY)
+        incr = peer.get()
+        assert incr[:2] == (peer.atom("INCR"), 32)
+        peer.convert("TIMESTAMP", clear=False)
+        assert peer.result() is None
+        assert peer.get() == incr
+        peer.events.appendleft(initial)
         assert peer.result() == (peer.atom(MIME_BINARY), 8, LARGE_PAYLOAD)
         assert os.waitpid(pid, 0)[1] == 0
         # A slow X11 reader cannot stop server round trips.

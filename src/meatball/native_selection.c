@@ -838,6 +838,12 @@ selection_request (const xEvent *event)
     window = lookup_window (request.window, DixSetPropAccess);
     if (!window)
         goto fail;
+    wl_list_for_each (other, &selections->transfers, link)
+    {
+        if (!other->incoming && other->window == request.window &&
+            other->property == request.property)
+            goto fail;
+    }
     mimes = mb_data_source_mimes (source, &count);
     if (request.target == selections->atoms.targets)
     {
@@ -891,12 +897,6 @@ selection_request (const xEvent *event)
     }
     if (!mime)
         goto fail;
-    wl_list_for_each (other, &selections->transfers, link)
-    {
-        if (!other->incoming && other->window == request.window &&
-            other->property == request.property)
-            goto fail;
-    }
     transfer = transfer_create (FALSE);
     if (!transfer)
         goto fail;
