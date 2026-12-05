@@ -51,6 +51,13 @@ if not cc.compiles('''
     error('Use the matching Spaghetti SDK or set spaghetti_build_dir to its built tree')
 endif
 
+has_xinerama_output_index = cc.has_header_symbol(
+    'randrstr.h', 'RRXineramaOutputIndex',
+    prefix: '#include <xorg-server.h>', dependencies: server_sdk)
+if has_xinerama_output_index
+    add_project_arguments('-DHAVE_RR_XINERAMA_OUTPUT_INDEX', language: 'c')
+endif
+
 add_project_arguments('-fno-strict-aliasing', language : 'c')
 add_project_arguments('-fvisibility=hidden', language : 'c')
 add_project_arguments('-D_GNU_SOURCE', language: 'c')

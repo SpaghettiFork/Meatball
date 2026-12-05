@@ -30,6 +30,7 @@ METHOD_ACTIVATE, METHOD_DEACTIVATE, METHOD_SURROUNDING, METHOD_CAUSE = range(4)
 METHOD_CONTENT, METHOD_DONE, METHOD_UNAVAILABLE = 4, 5, 6
 GRAB_KEYMAP, GRAB_KEY, GRAB_MODIFIERS, GRAB_REPEAT = range(4)
 GRAB_RELEASE = 0
+SEAT_NAME = 1
 POPUP_RECTANGLE = 0
 VIEWABLE = 2
 UNMAPPED = 0
@@ -133,6 +134,23 @@ def check(path, display):
         assert not any(obj == app.keyboard and opcode == KEYBOARD_KEY
                        for obj, opcode, _ in app.roundtrip_events())
 
+        actor.fake(KEY_PRESS, KEY_A + KEYCODE_OFFSET)
+        actor.sync()
+        pressed, = [payload for opcode, payload in events_for(ime, grab)
+                    if opcode == GRAB_KEY]
+        assert struct.unpack("=IIII", pressed)[2:] == (KEY_A, 1)
+        send(ime, grab, GRAB_RELEASE)
+        grab = ime.allocate_id()
+        send(ime, method, METHOD_GRAB, grab)
+        assert {opcode for opcode, _ in events_for(ime, grab)} == {
+            GRAB_KEYMAP, GRAB_MODIFIERS, GRAB_REPEAT}
+        os.close(ime.fds.pop())
+        actor.fake(KEY_RELEASE, KEY_A + KEYCODE_OFFSET)
+        actor.sync()
+        assert not any(opcode == GRAB_KEY for opcode, _ in events_for(ime, grab))
+        assert not any(obj == app.keyboard and opcode == KEYBOARD_KEY
+                       for obj, opcode, _ in app.roundtrip_events())
+
         send(app, text, TEXT_DISABLE)
         send(app, text, TEXT_COMMIT)
         app.sync()
@@ -161,6 +179,49 @@ def check(path, display):
         assert events_for(ime, method) == [(METHOD_DEACTIVATE, b""), (METHOD_DONE, b"")]
         assert map_state(x11, popup_window) == UNMAPPED
         send(ime, method, METHOD_DESTROY)
+        ime.sync()
+
+        actor.add_master()
+        hot_seat = app.bind("wl_seat")
+        name, _ = app.until(hot_seat, SEAT_NAME)
+        pointer_id, _ = map(int, string(name)[0].removeprefix("spaghetti-seat-").split("-"))
+        hot_text = app.allocate_id()
+        send(app, text_manager, TEXT_GET_INPUT, hot_text, hot_seat)
+        hot_method_seat = ime.bind("wl_seat")
+        hot_method = ime.allocate_id()
+        send(ime, method_manager, METHOD_GET, hot_method_seat, hot_method)
+        ime.sync()
+        app.sync()
+        actor.client_pointer(pointer_id)
+        actor.focus(window)
+        app.until(hot_text, TEXT_ENTER)
+        send(app, hot_text, TEXT_ENABLE)
+        send(app, hot_text, TEXT_COMMIT)
+        app.sync()
+        assert [opcode for opcode, _ in events_for(ime, hot_method)] == [
+            METHOD_ACTIVATE, METHOD_CAUSE, METHOD_DONE]
+        hot_grab = ime.allocate_id()
+        send(ime, hot_method, METHOD_GRAB, hot_grab)
+        assert {opcode for opcode, _ in events_for(ime, hot_grab)} == {
+            GRAB_KEYMAP, GRAB_MODIFIERS, GRAB_REPEAT}
+        os.close(ime.fds.pop())
+
+        actor.remove_master(pointer_id)
+        app.until(hot_text, TEXT_LEAVE)
+        events = ime.roundtrip_events()
+        assert [(opcode, payload) for obj, opcode, payload in events
+                if obj == hot_method] == [
+            (METHOD_DEACTIVATE, b""), (METHOD_DONE, b""), (METHOD_UNAVAILABLE, b"")]
+        ime.send(hot_method, METHOD_STRING, string_argument("retired"))
+        send(ime, hot_method, METHOD_COMMIT, 2)
+        actor.fake(KEY_PRESS, KEY_A + KEYCODE_OFFSET)
+        actor.fake(KEY_RELEASE, KEY_A + KEYCODE_OFFSET)
+        actor.sync()
+        assert all(obj != hot_grab for obj, _, _ in events)
+        assert all(obj not in (hot_method, hot_grab)
+                   for obj, _, _ in ime.roundtrip_events())
+        send(ime, hot_grab, GRAB_RELEASE)
+        send(ime, hot_method, METHOD_DESTROY)
         ime.sync()
     finally:
         ime.close()

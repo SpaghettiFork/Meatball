@@ -7,6 +7,7 @@ import tempfile
 import time
 
 from host_support import STARTUP_TIMEOUT, connect_x11, receive_exact, server
+from native_clients import intern_atom
 from native_input import (BUTTON_PRESS, BUTTON_RELEASE, KEY_A, KEY_PRESS,
                           KEY_RELEASE, KEYBOARD_ENTER, KEYBOARD_KEY,
                           KEYCODE_OFFSET, MOTION, POINTER_BUTTON, POINTER_ENTER,
@@ -15,10 +16,15 @@ from native_interactive import UNGRAB_POINTER, wm_grab
 from native_lifecycle import POLL_INTERVAL, wait_socket
 from native_subsurfaces import (CONFIGURE_WINDOW, CW_POSITION, GET_GEOMETRY,
                                 X11_REPLY_SIZE, publish, rectangle, solid)
-from native_surfaces import create_surface, input_output_windows, query_tree, root_window
+from native_shadows import SHADOW, TRANSPARENT, manager_window, set_compositor
+from native_surfaces import (WL_COMPOSITOR_CREATE_REGION, WL_REGION_ADD,
+                             WL_REGION_DESTROY, WL_SURFACE_INPUT,
+                             create_surface, input_output_windows,
+                             query_tree, root_window, shape_rectangles)
 from native_transforms import image
 from native_xdg import (CONFIGURE_EVENT, UNMAPPED, VIEWABLE, XDG_ACK_CONFIGURE,
-                        XDG_GEOMETRY, XDG_GET_SURFACE, XdgClient, map_state)
+                        TOP_DESTROY, XDG_GEOMETRY, XDG_GET_SURFACE,
+                        XDG_GET_TOPLEVEL, XdgClient, map_state)
 from wayland_support import WaylandProtocolError
 
 CREATE_POSITIONER = 1
@@ -183,6 +189,57 @@ def popup_events(events, shell, popup):
 def reposition(client, popup, token, positioner):
     client.send(popup, POPUP_REPOSITION, struct.pack("=II", positioner, token))
     client.send(positioner, POSITIONER_DESTROY)
+
+
+def check_popup_shadows(path, display, actor, root):
+    client = XdgClient(path)
+    x11 = actor.connection
+    try:
+        client.commit()
+        client.configure()
+        publish(client, client.surface, solid(PARENT_COLOR, WIDTH, HEIGHT))
+
+        left, top, width, height = 2, 3, 20, 24
+        buffer_width, buffer_height = width + 2 * left, height + 2 * top
+        before = query_tree(x11, root)
+        surface, shell, popup = new_popup(client, client.xdg, (width, height),
+                                          anchor=(3, 3, 1, 1), adjustment=0)
+        x, y, _, _ = configure_popup(client, surface, shell, popup)
+        window, = query_tree(x11, root) - before
+        content = (left, top, width, height)
+        client.send(shell, XDG_GEOMETRY, struct.pack("=iiii", *content))
+        region = client.allocate_id()
+        client.send(client.compositor, WL_COMPOSITOR_CREATE_REGION, struct.pack("=I", region))
+        client.send(region, WL_REGION_ADD, struct.pack("=iiii", *content))
+        client.send(surface, WL_SURFACE_INPUT, struct.pack("=I", region))
+        client.send(region, WL_REGION_DESTROY)
+        rows = rectangle(solid(SHADOW, buffer_width, buffer_height),
+                         POPUP_COLOR, *content)
+        rows = rectangle(rows, TRANSPARENT, 0, 0, 1, 1)
+        publish(client, surface, rows)
+        cropped = (x, y, width, height)
+        assert geometry(x11, window) == cropped
+        assert shape_rectangles(x11, window) == [(0, 0, width, height)]
+        assert image(x11, window, width, height) == (POPUP_COLOR,) * (width * height)
+
+        manager, setup = connect_x11(display, return_setup=True)
+        with manager:
+            owner = manager_window(manager, setup, root)
+            selection = intern_atom(manager, "_NET_WM_CM_S0")
+            for enabled in (True, False):
+                set_compositor(manager, owner if enabled else 0, selection)
+                expected = ((x - left, y - top, buffer_width, buffer_height)
+                            if enabled else cropped)
+                deadline = time.monotonic() + STARTUP_TIMEOUT
+                while geometry(x11, window) != expected:
+                    assert time.monotonic() < deadline, expected
+                    time.sleep(POLL_INTERVAL)
+                assert shape_rectangles(x11, window) == [
+                    content if enabled else (0, 0, width, height)]
+                pixels = sum(rows, ()) if enabled else (POPUP_COLOR,) * (width * height)
+                assert image(x11, window, *expected[2:]) == pixels
+    finally:
+        client.close()
 
 
 def check_reposition(path, actor, root):
@@ -378,6 +435,38 @@ def check_grab(path, actor, root):
     actor.sync()
 
 
+def check_role_reassignment(path):
+    for popup_first in (False, True):
+        client = XdgClient(path)
+        try:
+            if popup_first:
+                surface, shell, popup = new_popup(client, client.xdg)
+                client.send(popup, POPUP_DESTROY)
+            else:
+                surface, shell, top = client.add_toplevel()
+                client.send(top, TOP_DESTROY)
+
+            # Recreating xdg_surface must preserve the permanent role.
+            client.send(shell, DESTROY)
+            shell = client.allocate_id()
+            client.send(client.base, XDG_GET_SURFACE, struct.pack("=II", shell, surface))
+            client.sync()
+            if popup_first:
+                client.send(shell, XDG_GET_TOPLEVEL, struct.pack("=I", client.allocate_id()))
+            else:
+                positioner = make_positioner(client, (20, 20), (0, 0, 1, 1), 0)
+                client.send(shell, GET_POPUP, struct.pack("=III", client.allocate_id(),
+                                                         client.xdg, positioner))
+            try:
+                client.sync()
+            except WaylandProtocolError as error:
+                assert (error.object_id, error.code) == (client.base, 0)
+            else:
+                raise AssertionError("Incompatible xdg role was accepted")
+        finally:
+            client.close()
+
+
 def check_popup_errors(path, actor, root):
     for failure in ("parent", "after-map", "stack", "reposition", "version"):
         client = XdgClient(path, shell_version=1 if failure == "version" else 3)
@@ -436,9 +525,11 @@ def main():
                 root = root_window(setup)
                 actor = XInput(x11, root)
                 check_popup(path, actor, root)
+                check_popup_shadows(path, display, actor, root)
                 check_reposition(path, actor, root)
                 check_grab(path, actor, root)
                 check_popup_errors(path, actor, root)
+                check_role_reassignment(path)
                 assert process.poll() is None
             finally:
                 x11.close()

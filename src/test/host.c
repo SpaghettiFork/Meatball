@@ -8,6 +8,7 @@
 #include <exevents.h>
 #include <extension.h>
 #include <inputstr.h>
+#include <scrnintstr.h>
 #include <stdlib.h>
 #include <string.h>
 #include <xf86Module.h>
@@ -16,6 +17,7 @@
 #ifdef DRI3
 #include <dri3.h>
 #include <drm_fourcc.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pixmapstr.h>
 #include <shmint.h>
@@ -39,6 +41,28 @@ enum
 
 extern void __real_InitExtensions (int argc, char **argv);
 extern void __wrap_InitExtensions (int argc, char **argv);
+
+#define TEST_PRESENT_STALL_ENV "MEATBALL_TEST_PRESENT_STALL"
+#define TEST_PRESENT_STALL_REFRESHES 5
+
+extern int __real_present_fake_queue_vblank (ScreenPtr screen, uint64_t event,
+                                             uint64_t msc);
+extern int __wrap_present_fake_queue_vblank (ScreenPtr screen, uint64_t event,
+                                             uint64_t msc);
+
+int
+__wrap_present_fake_queue_vblank (ScreenPtr screen, uint64_t event,
+                                  uint64_t msc)
+{
+    static Bool delayed;
+
+    if (!delayed && getenv (TEST_PRESENT_STALL_ENV))
+    {
+        delayed = TRUE;
+        msc += TEST_PRESENT_STALL_REFRESHES;
+    }
+    return __real_present_fake_queue_vblank (screen, event, msc);
+}
 
 static int
 test_touchpad_control (DeviceIntPtr device, int what)
@@ -83,6 +107,7 @@ test_touchpad_initialize (ClientPtr client, void *data)
 #define TEST_DRI3_DRIVER_VERSION 2
 #define TEST_DRI3_NO_DEVICE "no-device"
 #define TEST_DRI3_ASYNC "async"
+#define TEST_DRI3_OPEN_GATE_ENV "MEATBALL_TEST_DRI3_OPEN_GATE_FD"
 #define TEST_DEVICE "/dev/null"
 #define TEST_DRI3_RELEASE_FD_ENV "MEATBALL_TEST_DRI3_RELEASE_FD"
 
@@ -94,8 +119,20 @@ test_dri3_open_ready (ClientPtr client, void *data)
 {
     if (!client->clientGone)
     {
-        int fd = open (TEST_DEVICE, O_RDWR | O_CLOEXEC);
+        const char *gate = getenv (TEST_DRI3_OPEN_GATE_ENV);
+        int fd;
 
+        if (gate)
+        {
+            uint64_t value;
+            ssize_t count = read (atoi (gate), &value, sizeof (value));
+
+            if (count < 0 && (errno == EAGAIN || errno == EINTR))
+                return FALSE;
+            if (count != sizeof (value))
+                FatalError ("meatball-test: DRI3 open gate failed\n");
+        }
+        fd = open (TEST_DEVICE, O_RDWR | O_CLOEXEC);
         if (fd < 0 || dri3_send_open_reply (client, fd) != Success)
             FatalError ("meatball-test: failed to send DRI3 open reply\n");
         AttendClient (client);

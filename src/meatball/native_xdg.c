@@ -305,7 +305,7 @@ struct MbXdgSurface
     Bool geometry_set, frame_extents_set, anchor_set;
     int32_t anchor_x, anchor_y;
     int32_t geometry_x, geometry_y, geometry_width, geometry_height;
-    XID parent;
+    XID parent, fullscreen_output;
     XID window_id;
     uint64_t owner;
     CARD32 frame_extents[4];
@@ -544,7 +544,7 @@ reset_mapping (struct MbXdgSurface *xdg)
     reparent_children (xdg);
     xdg->initialized = xdg->configured = xdg->map_requested = FALSE;
     xdg->geometry_set = xdg->frame_extents_set = xdg->anchor_set = FALSE;
-    xdg->parent = None;
+    xdg->parent = xdg->fullscreen_output = None;
     xdg->pending = (MbXdgCommitState){ 0 };
     xdg->last_serial = xdg->acked_serial = xdg->committed_serial = 0;
     memset (xdg->frame_extents, 0, sizeof (xdg->frame_extents));
@@ -806,12 +806,8 @@ set_max_size (struct wl_client *client, struct wl_resource *resource,
                                 "negative maximum size");
         return;
     }
-    if (xdg->max_width != width || xdg->max_height != height)
-    {
-        xdg->max_width = width;
-        xdg->max_height = height;
-        xdg->hints_changed = TRUE;
-    }
+    xdg->pending.max_width = width;
+    xdg->pending.max_height = height;
 }
 
 static void
@@ -828,12 +824,8 @@ set_min_size (struct wl_client *client, struct wl_resource *resource,
                                 "negative minimum size");
         return;
     }
-    if (xdg->min_width != width || xdg->min_height != height)
-    {
-        xdg->min_width = width;
-        xdg->min_height = height;
-        xdg->hints_changed = TRUE;
-    }
+    xdg->pending.min_width = width;
+    xdg->pending.min_height = height;
 }
 
 static void
@@ -867,6 +859,9 @@ wm_message (struct MbXdgSurface *xdg, Atom type, CARD32 first, CARD32 second,
             NullGrab);
 }
 
+static Bool send_configure (struct MbXdgSurface *xdg, int32_t width,
+                            int32_t height);
+
 static void
 wm_state (struct MbXdgSurface *xdg, CARD32 action, Atom first, Atom second)
 {
@@ -882,6 +877,10 @@ wm_state (struct MbXdgSurface *xdg, CARD32 action, Atom first, Atom second)
     {
         wm_message (xdg, compositor.atoms.net_wm_state, action, first, second,
                     WM_SOURCE_APPLICATION, 0, NULL);
+        /* The WM can decline or ignore a request. Reply with the current
+         * state and let later X11 changes produce a separate configure. */
+        if (!send_configure (xdg, xdg->last_width, xdg->last_height))
+            wl_resource_post_no_memory (xdg->resource);
         return;
     }
     window = mb_window_get (&xdg->surface->window,
@@ -926,7 +925,9 @@ wm_state (struct MbXdgSurface *xdg, CARD32 action, Atom first, Atom second)
         xdg->surface->client->native, window, compositor.atoms.net_wm_state,
         XA_ATOM, MB_PROPERTY_FORMAT_32, PropModeReplace, count, atoms, TRUE);
     free (atoms);
-    if (status == Success)
+    if (status == Success &&
+        (!xdg->initialized ||
+         send_configure (xdg, xdg->last_width, xdg->last_height)))
         return;
 fail:
     wl_resource_post_no_memory (xdg->toplevel);
@@ -949,18 +950,42 @@ unset_maximized (struct wl_client *client, struct wl_resource *resource)
 }
 
 static void
+send_fullscreen_output (struct MbXdgSurface *xdg)
+{
+#ifdef HAVE_RR_XINERAMA_OUTPUT_INDEX
+    int monitor = RRXineramaOutputIndex (xdg->surface->window.screen,
+                                         xdg->fullscreen_output);
+
+    if (monitor >= 0)
+        wm_message (xdg, compositor.atoms.net_wm_fullscreen_monitors, monitor,
+                    monitor, monitor, monitor, WM_SOURCE_APPLICATION, NULL);
+#endif
+}
+
+static void
 set_fullscreen (struct wl_client *client, struct wl_resource *resource,
                 struct wl_resource *output)
 {
-    wm_state (active_toplevel (resource), WM_STATE_ADD,
-              compositor.atoms.net_wm_fullscreen, None);
+    struct MbXdgSurface *xdg = active_toplevel (resource);
+
+    if (!xdg)
+        return;
+    xdg->fullscreen_output =
+        output ? mb_output_id (output, xdg->surface->window.screen) : None;
+    if (xdg->map_requested && xdg->fullscreen_output)
+        send_fullscreen_output (xdg);
+    wm_state (xdg, WM_STATE_ADD, compositor.atoms.net_wm_fullscreen, None);
 }
 
 static void
 unset_fullscreen (struct wl_client *client, struct wl_resource *resource)
 {
-    wm_state (active_toplevel (resource), WM_STATE_REMOVE,
-              compositor.atoms.net_wm_fullscreen, None);
+    struct MbXdgSurface *xdg = active_toplevel (resource);
+
+    if (!xdg)
+        return;
+    xdg->fullscreen_output = None;
+    wm_state (xdg, WM_STATE_REMOVE, compositor.atoms.net_wm_fullscreen, None);
 }
 
 static void
@@ -1006,6 +1031,12 @@ get_toplevel (struct wl_client *client, struct wl_resource *resource,
                                 "xdg role already exists");
         return;
     }
+    if (xdg->surface->role == MB_ROLE_XDG_POPUP)
+    {
+        wl_resource_post_error (xdg->base->resource, XDG_WM_BASE_ERROR_ROLE,
+                                "surface already has the xdg_popup role");
+        return;
+    }
     xdg->toplevel =
         wl_resource_create (client, &xdg_toplevel_interface,
                             wl_resource_get_version (resource), id);
@@ -1014,6 +1045,7 @@ get_toplevel (struct wl_client *client, struct wl_resource *resource,
         wl_resource_post_no_memory (resource);
         return;
     }
+    xdg->surface->role = MB_ROLE_XDG_TOPLEVEL;
     xdg->refs++;
     xdg->hints_changed = TRUE;
     wl_resource_set_implementation (xdg->toplevel, &toplevel_implementation,
@@ -1363,6 +1395,12 @@ get_popup (struct wl_client *client, struct wl_resource *resource, uint32_t id,
                                 "xdg role already exists");
         return;
     }
+    if (xdg->surface->role == MB_ROLE_XDG_TOPLEVEL)
+    {
+        wl_resource_post_error (xdg->base->resource, XDG_WM_BASE_ERROR_ROLE,
+                                "surface already has the xdg_toplevel role");
+        return;
+    }
     if (!parent || parent == xdg || !parent->surface ||
         (!parent->toplevel && !parent->popup))
     {
@@ -1393,6 +1431,7 @@ get_popup (struct wl_client *client, struct wl_resource *resource, uint32_t id,
         wl_resource_post_no_memory (resource);
         return;
     }
+    xdg->surface->role = MB_ROLE_XDG_POPUP;
     xdg->positioner = *p;
     xdg->popup_parent = parent;
     parent->refs++;
@@ -1497,7 +1536,9 @@ get_xdg_surface (struct wl_client *client, struct wl_resource *resource,
                         sizeof (int) * CHAR_BIT];
 
     if (surface->xdg || surface->content || surface->pending_buffer ||
-        surface->role == MB_ROLE_SUBSURFACE)
+        (surface->role != MB_ROLE_NONE && surface->role != MB_ROLE_XDG &&
+         surface->role != MB_ROLE_XDG_TOPLEVEL &&
+         surface->role != MB_ROLE_XDG_POPUP))
     {
         wl_resource_post_error (resource,
                                 XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
@@ -1540,7 +1581,8 @@ get_xdg_surface (struct wl_client *client, struct wl_resource *resource,
     xdg->refs = 2;
     wl_list_init (&xdg->configures);
     surface->xdg = xdg;
-    surface->role = MB_ROLE_XDG;
+    if (surface->role == MB_ROLE_NONE)
+        surface->role = MB_ROLE_XDG;
     wl_resource_set_implementation (xdg->resource, &xdg_implementation, xdg,
                                     xdg_destroyed);
 }
@@ -1728,8 +1770,10 @@ mb_xdg_commit (MbSurface *surface)
             "buffer committed before configure acknowledgement");
         return FALSE;
     }
-    if ((xdg->max_width && xdg->min_width > xdg->max_width) ||
-        (xdg->max_height && xdg->min_height > xdg->max_height))
+    if ((xdg->pending.max_width &&
+         xdg->pending.min_width > xdg->pending.max_width) ||
+        (xdg->pending.max_height &&
+         xdg->pending.min_height > xdg->pending.max_height))
     {
         wl_resource_post_error (xdg->toplevel, XDG_TOPLEVEL_ERROR_INVALID_SIZE,
                                 "minimum exceeds maximum size");
@@ -1797,6 +1841,14 @@ mb_xdg_apply (MbSurfaceCommit *commit)
         xdg->popup_x = commit->xdg.popup_x;
         xdg->popup_y = commit->xdg.popup_y;
     }
+    xdg->hints_changed |= xdg->min_width != commit->xdg.min_width ||
+                          xdg->min_height != commit->xdg.min_height ||
+                          xdg->max_width != commit->xdg.max_width ||
+                          xdg->max_height != commit->xdg.max_height;
+    xdg->min_width = commit->xdg.min_width;
+    xdg->min_height = commit->xdg.min_height;
+    xdg->max_width = commit->xdg.max_width;
+    xdg->max_height = commit->xdg.max_height;
     xdg->geometry_set = commit->xdg.geometry_set;
     xdg->geometry_x = commit->xdg.x;
     xdg->geometry_y = commit->xdg.y;
@@ -2091,6 +2143,8 @@ mb_xdg_map (MbSurface *surface)
             MapWindow (window, surface->client->native) != Success)
             return FALSE;
         xdg->map_requested = TRUE;
+        if (xdg->fullscreen_output)
+            send_fullscreen_output (xdg);
     }
     else if (!surface->content && xdg->map_requested)
         reset_mapping (xdg);

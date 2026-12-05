@@ -190,10 +190,9 @@ draw_frame (MbSurface *surface, WindowPtr window)
     Bool use_present =
         present && !surface->present_disabled && surface->present_event;
 
-    if (!mb_surface_redraw (
-            surface, window,
-            use_present && surface->role == MB_ROLE_XDG ? serial : 0,
-            &submitted))
+    if (!mb_surface_redraw (surface, window,
+                            use_present && surface->xdg ? serial : 0,
+                            &submitted))
         return FALSE;
     if (submitted)
     {
@@ -762,6 +761,7 @@ mb_surface_update (MbSurface *surface)
 
     if (!native)
         return TRUE;
+    mb_outputs_invalidate ();
     while ((node = mb_scene_next (&iterator)))
     {
         x1 = min (x1, iterator.x);

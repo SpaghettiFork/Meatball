@@ -26,7 +26,9 @@ TOP_APP_ID = 3
 TOP_MAX_SIZE = 7
 TOP_MIN_SIZE = 8
 TOP_MAXIMIZE = 9
+TOP_UNMAXIMIZE = 10
 TOP_FULLSCREEN = 11
+TOP_UNFULLSCREEN = 12
 TOP_CLOSE = 1
 CONFIGURE_EVENT = 0
 X11_REPLY_SIZE = 32
@@ -230,18 +232,42 @@ def check_mapping(x11, root, path, wm=None):
             horizontal = intern_atom(x11, "_NET_WM_STATE_MAXIMIZED_HORZ")
             vertical = intern_atom(x11, "_NET_WM_STATE_MAXIMIZED_VERT")
             focused = intern_atom(x11, "_NET_WM_STATE_FOCUSED")
-            client.send(client.top, TOP_MAXIMIZE)
-            wm_message(wm, window, state_atom, (1, horizontal, vertical, 1, 0))
-            client.send(client.top, TOP_FULLSCREEN, struct.pack("=I", 0))
-            wm_message(wm, window, state_atom, (1, fullscreen, 0, 1, 0))
+            # The WM leaves the property unchanged for these requests.
+            for request, action, atoms, payload in (
+                    (TOP_MAXIMIZE, 1, (horizontal, vertical), b""),
+                    (TOP_UNMAXIMIZE, 0, (horizontal, vertical), b""),
+                    (TOP_FULLSCREEN, 1, (fullscreen, 0), struct.pack("=I", 0)),
+                    (TOP_UNFULLSCREEN, 0, (fullscreen, 0), b"")):
+                client.send(client.top, request, payload)
+                wm_message(wm, window, state_atom, (action, *atoms, 1, 0))
+                _, _, states = client.configure()
+                assert states == ()
             configure_window(wm, window, WM_WIDTH, WM_HEIGHT)
             _, dimensions, _ = client.configure()
             assert dimensions == (WM_WIDTH, WM_HEIGHT)
+            # A native state refresh between requests and commit must use
+            # the last committed limits.
+            client.send(client.top, TOP_MIN_SIZE, struct.pack("=ii", 2, 3))
+            client.send(client.top, TOP_MAX_SIZE, struct.pack("=ii", 90, 70))
+            client.sync()
             states = [fullscreen, horizontal, vertical, focused]
             wm.sendall(struct.pack("<BBHIIIB3xI", CHANGE_PROPERTY, 0, 6 + len(states), window,
                                     state_atom, XA_ATOM, 32, len(states)) + struct.pack("<4I", *states))
             _, _, states = client.configure()
             assert set(states) == {TOP_STATE_MAXIMIZED, TOP_STATE_FULLSCREEN, TOP_STATE_ACTIVATED}
+            for request, atoms, payload in (
+                    (TOP_MAXIMIZE, (horizontal, vertical), b""),
+                    (TOP_FULLSCREEN, (fullscreen, 0), struct.pack("=I", 0))):
+                client.send(client.top, request, payload)
+                wm_message(wm, window, state_atom, (1, *atoms, 1, 0))
+                _, _, states = client.configure()
+                assert set(states) == {TOP_STATE_MAXIMIZED, TOP_STATE_FULLSCREEN, TOP_STATE_ACTIVATED}
+            hints = property32(x11, window, "WM_NORMAL_HINTS", XA_WM_SIZE_HINTS)
+            assert hints[5:9] == (1, 1, 100, 80)
+            client.commit()
+            client.sync()
+            hints = property32(x11, window, "WM_NORMAL_HINTS", XA_WM_SIZE_HINTS)
+            assert hints[5:9] == (2, 3, 90, 70)
             close_request(wm, window, intern_atom(x11, "WM_PROTOCOLS"), intern_atom(x11, "WM_DELETE_WINDOW"))
             while True:
                 object_id, opcode, data = client.receive()

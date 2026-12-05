@@ -692,7 +692,10 @@ grab_destroyed (struct wl_resource *resource)
     struct InputMethod *method = wl_resource_get_user_data (resource);
 
     if (method)
+    {
         method->grab = NULL;
+        mb_input_text_grab_released (method->seat);
+    }
 }
 
 static const struct zwp_input_method_keyboard_grab_v2_interface

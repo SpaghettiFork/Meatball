@@ -211,7 +211,10 @@ alive until the surface replaces or drops it.
 
 Xdg-shell is advertised at version 3. Toplevels support configure
 acknowledgements, titles, application IDs, parent windows, size hints, WM state
-requests, close requests, unmapping, and remapping.
+requests, close requests, unmapping, and remapping. On SDKs exporting
+`RRXineramaOutputIndex`, a fullscreen output preference on the window's X
+screen is sent to the WM through `_NET_WM_FULLSCREEN_MONITORS`. The WM
+decides the final placement.
 
 Toplevels use client-side decorations and request an undecorated X11 window
 through `_MOTIF_WM_HINTS`. Window geometry supplies `_GTK_FRAME_EXTENTS` for
@@ -362,7 +365,10 @@ when the core binding supports it. Older bindings use `zxdg_output_v1.done`.
 Surfaces receive output enter/leave events as their committed content crosses
 output boundaries. This includes subsurfaces, cursor images and cursor children,
 window movement, minimize/restore, and output layout changes. Binding an output
-after mapping a surface also sends its enter event. Output scale is currently 1.
+after mapping a surface also sends its enter event. Scene updates, native
+geometry, cursor movement, and output layout changes trigger membership
+recalculation. A native bounds check catches X11 window-manager frame
+movement. Output scale is currently 1.
 
 ### Clipboard and drag and drop
 

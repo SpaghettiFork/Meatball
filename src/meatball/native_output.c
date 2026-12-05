@@ -63,6 +63,7 @@ struct MbOutputs
 {
     struct wl_list outputs;
     struct wl_global *xdg_output_global;
+    Bool memberships_dirty;
 };
 
 static void refresh_surfaces (void);
@@ -227,6 +228,15 @@ send_state (struct OutputResource *binding, const struct OutputState *previous)
     }
     if (version >= WL_OUTPUT_DONE_SINCE_VERSION)
         wl_output_send_done (resource);
+}
+
+XID
+mb_output_id (struct wl_resource *resource, ScreenPtr screen)
+{
+    struct OutputResource *binding = wl_resource_get_user_data (resource);
+    struct Output *output = binding->output;
+
+    return !output->removed && output->screen == screen ? output->id : None;
 }
 
 static void
@@ -543,6 +553,48 @@ refresh_surfaces (void)
 }
 
 void
+mb_outputs_invalidate (void)
+{
+    if (compositor.outputs)
+        compositor.outputs->memberships_dirty = TRUE;
+}
+
+static Bool
+window_bounds_changed (void)
+{
+    MbSurface *root;
+    Bool changed = FALSE;
+
+    /* An X11 WM can move a reparented window by moving its ancestor.
+     * Check native root geometry without walking the scene or its bindings. */
+    wl_list_for_each (root, &compositor.surfaces, link)
+    {
+        pixman_box32_t bounds = { 0 };
+
+        if (root->content && !root->client->failed &&
+            root->role != MB_ROLE_SUBSURFACE && root->role != MB_ROLE_CURSOR)
+        {
+            WindowPtr window = mb_window_get (&root->window, DixGetAttrAccess);
+
+            if (window && window->realized)
+            {
+                const DrawableRec *draw = &window->drawable;
+
+                bounds =
+                    (pixman_box32_t){ draw->x, draw->y, draw->x + draw->width,
+                                      draw->y + draw->height };
+            }
+        }
+        if (memcmp (&root->output_window_bounds, &bounds, sizeof (bounds)))
+        {
+            root->output_window_bounds = bounds;
+            changed = TRUE;
+        }
+    }
+    return changed;
+}
+
+void
 mb_outputs_surface_destroyed (MbSurface *surface)
 {
     struct Output *output;
@@ -551,6 +603,7 @@ mb_outputs_surface_destroyed (MbSurface *surface)
 
     if (!compositor.outputs)
         return;
+    mb_outputs_invalidate ();
     wl_list_for_each (output, &compositor.outputs->outputs, link)
     {
         wl_list_for_each (binding, &output->resources, link)
@@ -621,7 +674,12 @@ mb_outputs_refresh (void)
     }
     if (layout_changed)
         mb_xdg_refresh_popup_layout ();
-    refresh_surfaces ();
+    if (window_bounds_changed () || layout_changed ||
+        compositor.outputs->memberships_dirty)
+    {
+        compositor.outputs->memberships_dirty = FALSE;
+        refresh_surfaces ();
+    }
     return;
 
 fail:

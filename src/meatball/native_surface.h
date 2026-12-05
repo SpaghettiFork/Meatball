@@ -18,6 +18,8 @@ typedef enum
 {
     MB_ROLE_NONE,
     MB_ROLE_XDG,
+    MB_ROLE_XDG_TOPLEVEL,
+    MB_ROLE_XDG_POPUP,
     MB_ROLE_SUBSURFACE,
     MB_ROLE_CURSOR,
     MB_ROLE_DRAG_ICON,
@@ -50,6 +52,7 @@ typedef struct
     Bool geometry_set;
     int32_t x, y, width, height;
     int32_t popup_x, popup_y;
+    int32_t min_width, min_height, max_width, max_height;
     uint32_t serial;
 } MbXdgCommitState;
 
@@ -109,6 +112,7 @@ struct MbSurface
     int32_t offset_x, offset_y;
     int32_t scene_width, scene_height;
     int32_t scene_x, scene_y;
+    pixman_box32_t output_window_bounds;
     int64_t native_dx, native_dy;
     struct wl_event_source *frame_timer;
     XID present_event;

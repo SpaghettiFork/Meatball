@@ -5,8 +5,13 @@ import struct
 import sys
 import tempfile
 
-from host_support import server
+from host_support import connect_x11, receive_exact, server
+from native_input import extension
 from native_lifecycle import wait_socket
+from native_surfaces import query_tree, root_window
+from native_xdg import (CHANGE_ATTRIBUTES, CW_EVENT_MASK, SUBSTRUCTURE_REDIRECT,
+                        TOP_FULLSCREEN, X11_REPLY_SIZE, XdgClient, intern_atom,
+                        make_buffer, wm_map, wm_message)
 from wayland_support import Wayland
 
 TEST_INTERFACE = "meatball_output_test"
@@ -257,8 +262,58 @@ def check_screens(path):
         client.close()
 
 
+def check_fullscreen_output(path, display):
+    class FullscreenClient(XdgClient, Outputs):
+        pass
+
+    observer, setup = connect_x11(display, return_setup=True)
+    with observer, connect_x11(display) as wm:
+        root = root_window(setup)
+        before = query_tree(observer, root)
+        client = FullscreenClient(path)
+        try:
+            window, = query_tree(observer, root) - before
+            client.test = client.bind("meatball_output_test")
+            client.change_outputs(SPLIT)
+            outputs = {}
+            for name in client.outputs():
+                resource, events = client.bind_output(name)
+                outputs[geometry(last(events, resource, GEOMETRY))[:2]] = resource
+
+            xinerama = extension(observer, "XINERAMA")
+            query_screens = 5
+            observer.sendall(struct.pack("<BBH", xinerama, query_screens, 1))
+            reply = receive_exact(observer, X11_REPLY_SIZE)
+            assert reply[0] == 1
+            words, count = struct.unpack_from("<II", reply, 4)
+            screens = list(struct.iter_unpack("<hhHH", receive_exact(observer, words * 4)))
+            assert len(screens) == count == 2
+
+            monitors = intern_atom(observer, "_NET_WM_FULLSCREEN_MONITORS")
+            state = intern_atom(observer, "_NET_WM_STATE")
+            fullscreen = intern_atom(observer, "_NET_WM_STATE_FULLSCREEN")
+            wm.sendall(struct.pack("<BBHIII", CHANGE_ATTRIBUTES, 0, 4, root,
+                                   CW_EVENT_MASK, SUBSTRUCTURE_REDIRECT))
+            client.send(client.top, TOP_FULLSCREEN, struct.pack("=I", outputs[WIDTH, 0]))
+            client.commit()
+            client.configure()
+            client.attach(make_buffer(client))
+            client.commit()
+            wm_map(wm, window, observer)
+            index = screens.index((WIDTH, 0, WIDTH, HEIGHT))
+            wm_message(wm, window, monitors, (index, index, index, index, 1))
+
+            client.send(client.top, TOP_FULLSCREEN, struct.pack("=I", outputs[0, 0]))
+            index = screens.index((0, 0, WIDTH, HEIGHT))
+            wm_message(wm, window, monitors, (index, index, index, index, 1))
+            wm_message(wm, window, state, (1, fullscreen, 0, 1, 0))
+            client.configure()
+        finally:
+            client.close()
+
+
 def main():
-    host, module, probe = sys.argv[1:]
+    host, module, probe, coverage = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="meatball-outputs-") as directory:
         path = Path(directory) / "wayland"
         for plugin, arguments, check in (
@@ -270,6 +325,13 @@ def main():
                         arguments=("-crtcs", "1@128x128", *arguments)) as (process, display):
                 wait_socket(path, process)
                 check(path)
+                assert process.poll() is None
+
+        if coverage == "fullscreen":
+            with server(host, probe, {"MEATBALL_TEST_SOCKET": str(path)},
+                        arguments=["-crtcs", "1@128x128"]) as (process, display):
+                wait_socket(path, process)
+                check_fullscreen_output(path, display)
                 assert process.poll() is None
 
 

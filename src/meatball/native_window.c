@@ -42,6 +42,8 @@ mb_windows_initialize (void)
         { "_NET_WM_STATE", &compositor.atoms.net_wm_state },
         { "_NET_WM_MOVERESIZE", &compositor.atoms.net_wm_moveresize },
         { "_NET_WM_STATE_FULLSCREEN", &compositor.atoms.net_wm_fullscreen },
+        { "_NET_WM_FULLSCREEN_MONITORS",
+          &compositor.atoms.net_wm_fullscreen_monitors },
         { "_NET_WM_STATE_MAXIMIZED_HORZ",
           &compositor.atoms.net_wm_maximized_horz },
         { "_NET_WM_STATE_MAXIMIZED_VERT",

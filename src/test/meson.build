@@ -59,7 +59,8 @@ if spaghetti_build_dir != ''
                                  c_args: ['-UNDEBUG'],
                                  link_with: meatball)
     test('native-outputs', python,
-         args: ['-B', files('native_outputs.py'), test_host, sauce, output_probe],
+         args: ['-B', files('native_outputs.py'), test_host, sauce, output_probe,
+                has_xinerama_output_index ? 'fullscreen' : 'basic'],
          timeout: 60)
     test('native-output-surfaces', python,
          args: ['-B', files('native_output_surfaces.py'), test_host, output_probe],

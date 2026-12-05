@@ -250,6 +250,14 @@ def check_icon(path, display):
         assert map_state(x11, window) == VIEWABLE
         assert shape_rectangles(x11, window) == []
         assert shape_rectangles(x11, window, SHAPE_BOUNDING) == [(0, 0, 2, 1), (1, 1, 1, 1)]
+        # Include an opaque pixel in the final, partial readback block.
+        width, height = 256, 65
+        empty = (0,) * width
+        rows = ((BLUE,) + empty[1:],) + (empty,) * (height - 2) + (empty[:-1] + (BLUE,),)
+        publish(sender, icon, rows)
+        assert shape_rectangles(x11, window, SHAPE_BOUNDING) == [
+            (0, 0, 1, 1), (width - 1, height - 1, 1, 1)]
+        publish(sender, icon, PIXELS)
         cursor = create_surface(sender, sender.compositor)
         fixes = extension(x11, "XFIXES")
         x11.sendall(struct.pack("<BBHII", fixes, XFIXES_QUERY_VERSION, 3, 5, 0))
@@ -333,26 +341,41 @@ def check_roles(path, display):
 
 
 def check_bindings(path, display):
-    with peers(path, display) as (sender, receiver, actor):
-        duplicate = receiver.allocate_id()
-        receiver.send(receiver.manager, MANAGER_DEVICE, struct.pack("=II", duplicate, receiver.seat))
-        receiver.sync()
-        source = start(sender, actor)
-        serial, offer = enter(receiver, actor)
-        payload, _ = receiver.until(duplicate, ENTER)
-        extra_serial, _, _, _, extra_offer = struct.unpack("=IIiiI", payload)
-        assert extra_serial == serial and extra_offer != offer
-        accept(receiver, offer, serial)
-        accept(receiver, extra_offer, serial, MOVE)
-        actor.fake(BUTTON_RELEASE, LEFT_BUTTON)
-        payload, events = receiver.until(duplicate, DROP)
-        assert (receiver.device, LEAVE, b'') in events
-        sender.until(source, SOURCE_DROP)
-        rejected(receiver, offer)
-        transfer(sender, source, receiver, extra_offer)
-        receiver.send(extra_offer, OFFER_FINISH)
-        sender.until(source, SOURCE_FINISHED)
-        receiver.until(duplicate, LEAVE)
+    for duplicate_acceptance in ("actions-only", "accept", "destroy"):
+        with peers(path, display) as (sender, receiver, actor):
+            duplicate = receiver.allocate_id()
+            receiver.send(receiver.manager, MANAGER_DEVICE, struct.pack("=II", duplicate, receiver.seat))
+            receiver.sync()
+            source = start(sender, actor)
+            serial, offer = enter(receiver, actor)
+            payload, _ = receiver.until(duplicate, ENTER)
+            extra_serial, _, _, _, extra_offer = struct.unpack("=IIiiI", payload)
+            assert extra_serial == serial and extra_offer != offer
+            accept(receiver, offer, serial)
+            if duplicate_acceptance != "actions-only":
+                accept(receiver, extra_offer, serial, MOVE)
+            else:
+                receiver.send(extra_offer, OFFER_ACTIONS, struct.pack("=II", ACTIONS, MOVE))
+            if duplicate_acceptance == "destroy":
+                receiver.send(extra_offer, OFFER_DESTROY)
+            receiver.sync()
+            if duplicate_acceptance == "accept":
+                winning_device, winning_offer = duplicate, extra_offer
+                losing_device, losing_offer = receiver.device, offer
+            else:
+                winning_device, winning_offer = receiver.device, offer
+                losing_device, losing_offer = duplicate, extra_offer
+            actor.fake(BUTTON_RELEASE, LEFT_BUTTON)
+            _, events = receiver.until(winning_device, DROP)
+            events += receiver.roundtrip_events()
+            assert (losing_device, LEAVE, b'') in events
+            sender.until(source, SOURCE_DROP)
+            if duplicate_acceptance != "destroy":
+                rejected(receiver, losing_offer)
+            transfer(sender, source, receiver, winning_offer)
+            receiver.send(winning_offer, OFFER_FINISH)
+            sender.until(source, SOURCE_FINISHED)
+            receiver.until(winning_device, LEAVE)
 
 
 def check_disconnect(path, display):

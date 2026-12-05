@@ -63,7 +63,7 @@ _Static_assert (sizeof (FeedbackEntry) == FEEDBACK_ENTRY_SIZE,
 
 struct MbDmabuf
 {
-    struct wl_global *global;
+    struct wl_global *global, *retired_global;
     ScreenPtr screen;
     SyncFence *release_fence;
     Modifiers modifiers[ARRAY_SIZE (formats)];
@@ -622,7 +622,9 @@ mb_dmabuf_dri3_reply (MbClient *client, const void *message, size_t size)
                                DMABUF_FEEDBACK_VERSION, dmabuf, bind_dmabuf);
     if (global)
     {
-        wl_global_destroy (dmabuf->global);
+        /* Preserve binds already in flight for the version 3 name. */
+        wl_global_remove (dmabuf->global);
+        dmabuf->retired_global = dmabuf->global;
         dmabuf->global = global;
     }
     return TRUE;
@@ -714,6 +716,8 @@ mb_dmabuf_shutdown (void)
         return;
     if (dmabuf->global)
         wl_global_destroy (dmabuf->global);
+    if (dmabuf->retired_global)
+        wl_global_destroy (dmabuf->retired_global);
     if (dmabuf->release_fence)
         miSyncDestroyFence (dmabuf->release_fence);
     for (size_t i = 0; i < ARRAY_SIZE (formats); i++)
