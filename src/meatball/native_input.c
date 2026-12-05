@@ -142,6 +142,7 @@ struct MbSeat
     ScreenPtr drag_screen;
     unsigned char keys[DOWN_LENGTH], buttons[DOWN_LENGTH];
     unsigned char input_method_keys[DOWN_LENGTH];
+    unsigned char input_method_releases[DOWN_LENGTH];
     unsigned int button_count, grab_button;
     unsigned int relative_pointers;
     struct ScrollSample scroll;
@@ -289,6 +290,18 @@ mb_input_text_keyboard (uint64_t id, MbTextKeyboard *state)
                                .rate = seat->repeat_rate,
                                .delay = seat->repeat_delay };
     return TRUE;
+}
+
+void
+mb_input_text_grab_released (uint64_t id)
+{
+    struct MbSeat *seat = find_seat_id (id);
+
+    /* Keep previously swallowed presses out of wl_keyboard, but stop
+     * forwarding their releases to any replacement input-method grab. */
+    if (seat)
+        memset (seat->input_method_releases, 0,
+                sizeof (seat->input_method_releases));
 }
 
 Bool
@@ -1135,6 +1148,7 @@ keyboard_focus (struct MbSeat *seat, MbSurface *surface,
         for (size_t i = 0; i < sizeof (seat->keys); i++)
         {
             seat->input_method_keys[i] &= keys[i];
+            seat->input_method_releases[i] &= keys[i];
             seat->keys[i] = keys[i] & ~seat->input_method_keys[i];
         }
     mb_data_keyboard_focus (seat->lifetime, surface ? surface->client : NULL);
@@ -2453,10 +2467,14 @@ keyboard_key (struct MbSeat *seat, const xXIDeviceEvent *event)
         if (!pressed)
         {
             ClearBit (seat->input_method_keys, key);
-            serial = wl_display_next_serial (compositor.wl_display);
-            mb_text_input_key (seat->lifetime, serial, event->time,
-                               key - XORG_KEYCODE_OFFSET,
-                               WL_KEYBOARD_KEY_STATE_RELEASED);
+            if (BitIsOn (seat->input_method_releases, key))
+            {
+                ClearBit (seat->input_method_releases, key);
+                serial = wl_display_next_serial (compositor.wl_display);
+                mb_text_input_key (seat->lifetime, serial, event->time,
+                                   key - XORG_KEYCODE_OFFSET,
+                                   WL_KEYBOARD_KEY_STATE_RELEASED);
+            }
         }
         return;
     }
@@ -2468,6 +2486,7 @@ keyboard_key (struct MbSeat *seat, const xXIDeviceEvent *event)
                                       WL_KEYBOARD_KEY_STATE_PRESSED))
     {
         SetBit (seat->input_method_keys, key);
+        SetBit (seat->input_method_releases, key);
         return;
     }
     if (pressed)

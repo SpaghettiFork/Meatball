@@ -21,6 +21,7 @@ extern MbDragPosition mb_input_drag_position (MbSurface *root, int32_t x,
 extern void mb_input_end_drag (uint64_t seat);
 extern uint64_t mb_input_seat_id (struct wl_resource *resource);
 extern MbSurface *mb_input_keyboard_surface (uint64_t seat);
+extern void mb_input_text_grab_released (uint64_t seat);
 extern Bool mb_input_text_keyboard (uint64_t seat, MbTextKeyboard *state);
 extern MbClient *mb_input_keyboard_client (uint64_t seat);
 extern Bool mb_input_selection_serial (uint64_t seat, MbClient *client,
