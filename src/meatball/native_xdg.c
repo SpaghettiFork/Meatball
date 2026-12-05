@@ -859,6 +859,9 @@ wm_message (struct MbXdgSurface *xdg, Atom type, CARD32 first, CARD32 second,
             NullGrab);
 }
 
+static Bool send_configure (struct MbXdgSurface *xdg, int32_t width,
+                            int32_t height);
+
 static void
 wm_state (struct MbXdgSurface *xdg, CARD32 action, Atom first, Atom second)
 {
@@ -874,6 +877,10 @@ wm_state (struct MbXdgSurface *xdg, CARD32 action, Atom first, Atom second)
     {
         wm_message (xdg, compositor.atoms.net_wm_state, action, first, second,
                     WM_SOURCE_APPLICATION, 0, NULL);
+        /* The WM can decline or ignore a request. Reply with the current
+         * state and let later X11 changes produce a separate configure. */
+        if (!send_configure (xdg, xdg->last_width, xdg->last_height))
+            wl_resource_post_no_memory (xdg->resource);
         return;
     }
     window = mb_window_get (&xdg->surface->window,
@@ -918,7 +925,9 @@ wm_state (struct MbXdgSurface *xdg, CARD32 action, Atom first, Atom second)
         xdg->surface->client->native, window, compositor.atoms.net_wm_state,
         XA_ATOM, MB_PROPERTY_FORMAT_32, PropModeReplace, count, atoms, TRUE);
     free (atoms);
-    if (status == Success)
+    if (status == Success &&
+        (!xdg->initialized ||
+         send_configure (xdg, xdg->last_width, xdg->last_height)))
         return;
 fail:
     wl_resource_post_no_memory (xdg->toplevel);
